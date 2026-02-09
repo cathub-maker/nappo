@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Inventario Kg</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.17.0/xlsx.full.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #f4f7f6; margin: 0; padding: 15px; padding-bottom: 80px; }
+        .box { background: white; padding: 20px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); margin-bottom: 30px; }
+        h2, h3 { color: #2c3e50; margin-top: 0; }
+        input, select, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 10px; border: 1px solid #ddd; font-size: 16px; box-sizing: border-box; }
+        button { background: #007bff; color: white; border: none; font-weight: bold; cursor: pointer; transition: 0.3s; }
+        button:active { transform: scale(0.98); }
+        
+        /* Botón de Excel flotante en la esquina inferior derecha */
+        .btn-excel { 
+            position: fixed; bottom: 20px; right: 20px; width: 60px; height: 60px; 
+            border-radius: 50%; background: #217346; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+            display: flex; align-items: center; justify-content: center; font-size: 24px; z-index: 1000;
+        }
+
+        /* Estilo del Historial */
+        .historial-header { border-bottom: 2px solid #007bff; margin-bottom: 15px; padding-bottom: 5px; }
+        .item { background: white; padding: 15px; border-radius: 10px; margin-bottom: 12px; 
+                border-left: 8px solid #ddd; box-shadow: 0 2px 5px rgba(0,0,0,0.03); }
+        .Entrada { border-left-color: #28a745; }
+        .Salida { border-left-color: #dc3545; }
+        .monto-total { color: #2c3e50; font-weight: bold; font-size: 1.1em; }
+        .info-secundaria { font-size: 0.85em; color: #7f8c8d; margin-top: 5px; }
+    </style>
+</head>
+<body>
+
+<div class="box">
+    <h2>📝 Cargar Movimiento</h2>
+    <input type="text" id="p" placeholder="Producto (Ej: Harina)">
+    <input type="number" id="c" placeholder="Cantidad en Kg">
+    <input type="text" id="u" placeholder="Tu Nombre">
+    
+    <select id="t" onchange="actualizarPlaceholder()">
+        <option value="Entrada">Entrada (Compra)</option>
+        <option value="Salida">Salida (Venta)</option>
+    </select>
+    
+    <input type="number" id="precio" placeholder="Precio de Compra por Kg">
+    <input type="text" id="cl" placeholder="Cliente / Destino">
+    <button onclick="enviar()">Guardar Registro</button>
+</div>
+
+<div class="historial-header">
+    <h3>🕒 Historial de Cambios</h3>
+</div>
+<div id="lista">
+    </div>
+
+<button class="btn-excel" onclick="exportar()" title="Descargar Excel">📊</button>
+
+<script>
+    function actualizarPlaceholder() {
+        const tipo = document.getElementById('t').value;
+        const campoPrecio = document.getElementById('precio');
+        campoPrecio.placeholder = tipo === "Entrada" ? "Precio de Compra por Kg" : "Precio de Venta por Kg";
+    }
+
+    // CONFIGURACIÓN
+    const config = { databaseURL: "https://depo-83612-default-rtdb.firebaseio.com//" };
+    firebase.initializeApp(config);
+    const db = firebase.database();
+
+    function enviar() {
+        const p = document.getElementById('p').value;
+        const c = document.getElementById('c').value;
+        const u = document.getElementById('u').value;
+        const t = document.getElementById('t').value;
+        const pr = document.getElementById('precio').value;
+        const cl = document.getElementById('cl').value || "N/A";
+
+        if(p && c && u && pr) { 
+            db.ref('movs').push({
+                producto: p, cantidad: c, usuario: u, tipo: t, 
+                precio: pr, cliente: cl, fecha: new Date().toLocaleString()
+            }); 
+            alert("¡Guardado!");
+            // Limpiar
+            document.getElementById('p').value = "";
+            document.getElementById('c').value = "";
+            document.getElementById('precio').value = "";
+        } else {
+            alert("Faltan datos por completar");
+        }
+    }
+
+    // ESCUCHAR CAMBIOS (Nuevos arriba)
+    db.ref('movs').on('value', snap => {
+        const div = document.getElementById('lista'); 
+        div.innerHTML = "";
+        let registros = [];
+        
+        snap.forEach(child => {
+            registros.push(child.val());
+        });
+
+        // Invertir para que los más nuevos estén arriba
+        registros.reverse().forEach(v => {
+            const total = (v.cantidad * v.precio).toLocaleString();
+            div.innerHTML += `
+                <div class="item ${v.tipo}">
+                    <div style="display: flex; justify-content: space-between;">
+                        <strong>${v.producto}</strong>
+                        <span class="monto-total">$${total}</span>
+                    </div>
+                    <div class="info-secundaria">
+                        ${v.tipo}: ${v.cantidad} Kg x $${v.precio}<br>
+                        Fecha: ${v.fecha}<br>
+                        Registró: <strong>${v.usuario}</strong> | Destino: ${v.cliente}
+                    </div>
+                </div>`;
+        });
+    });
+
+    function exportar() {
+        db.ref('movs').once('value', snap => {
+            const rows = []; 
+            snap.forEach(c => { 
+                const v = c.val();
+                rows.push({
+                    "Fecha": v.fecha,
+                    "Producto": v.producto,
+                    "Tipo": v.tipo,
+                    "Kilos": v.cantidad,
+                    "Precio Unitario": v.precio,
+                    "Total Dinero": v.cantidad * v.precio,
+                    "Operador": v.usuario,
+                    "Destino/Cliente": v.cliente
+                }); 
+            });
+            const ws = XLSX.utils.json_to_sheet(rows);
+            const wb = XLSX.utils.book_new(); 
+            XLSX.utils.book_append_sheet(wb, ws, "Inventario");
+            XLSX.writeFile(wb, "Historial_Negocio.xlsx");
+        });
+    }
+</script>
+
+</body>
+</html>
